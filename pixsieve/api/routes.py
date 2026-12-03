@@ -166,6 +166,75 @@ def api_list_subfolders():
     return jsonify({'folders': folders, 'parent': directory})
 
 
+def _browse_shortcuts() -> list[dict]:
+    """Quick-jump locations for the folder picker: home, common media dirs, drives."""
+    shortcuts = []
+    home = os.path.expanduser('~')
+    if os.path.isdir(home):
+        shortcuts.append({'name': 'Home', 'path': home})
+        for sub in ('Pictures', 'Downloads', 'Documents', 'Desktop'):
+            p = os.path.join(home, sub)
+            if os.path.isdir(p):
+                shortcuts.append({'name': sub, 'path': p})
+    if os.name == 'nt':
+        import string
+        for letter in string.ascii_uppercase:
+            drive = f'{letter}:\\'
+            if os.path.exists(drive):
+                shortcuts.append({'name': drive, 'path': drive})
+    else:
+        shortcuts.append({'name': '/ (root)', 'path': '/'})
+        for base in ('/mnt', '/media', '/Volumes'):
+            if os.path.isdir(base):
+                try:
+                    for entry in sorted(os.scandir(base), key=lambda e: e.name):
+                        if entry.is_dir():
+                            shortcuts.append({'name': entry.path, 'path': entry.path})
+                except OSError:
+                    pass
+    return shortcuts
+
+
+@api.route('/api/browse-folders', methods=['POST'])
+def api_browse_folders():
+    """List child folders of a directory for the in-app folder picker.
+
+    An empty/missing path starts at the user's home directory. If the path
+    doesn't exist, falls back to its nearest existing ancestor so a half-typed
+    path still opens somewhere useful.
+    """
+    data = request.json or {}
+    path = (data.get('path') or '').strip() or os.path.expanduser('~')
+    if not os.path.isabs(path):
+        return jsonify({'error': 'Path must be absolute'}), 400
+
+    path = os.path.normpath(path)
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return jsonify({'error': f'Path not found: {path}'}), 400
+        path = parent
+
+    try:
+        folders = sorted(
+            (e.name for e in os.scandir(path)
+             if not e.name.startswith('.') and e.is_dir()),
+            key=str.lower,
+        )
+    except PermissionError:
+        return jsonify({'error': f'Permission denied: {path}'}), 403
+    except OSError as e:
+        return jsonify({'error': f'Cannot read {path}: {e}'}), 400
+
+    parent = os.path.dirname(path)
+    return jsonify({
+        'path': path,
+        'parent': parent if parent != path else None,
+        'folders': folders,
+        'shortcuts': _browse_shortcuts(),
+    })
+
+
 @api.route('/api/scan', methods=['POST'])
 def api_scan():
     """Start a new duplicate-image scan.

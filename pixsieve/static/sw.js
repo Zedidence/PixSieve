@@ -1,5 +1,5 @@
 // PixSieve Service Worker — caches the app shell for instant loading
-const CACHE_NAME = 'pixsieve-v4';
+const CACHE_NAME = 'pixsieve-v5';
 const APP_SHELL = [
     '/',
     '/static/css/app.css',

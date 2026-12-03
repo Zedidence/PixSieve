@@ -56,8 +56,8 @@ pip install -e .
 ### Docker
 
 ```bash
-# Build and start (photos mounted read-only from $PHOTO_DIR, default: current directory)
-PHOTO_DIR=/path/to/your/photos docker compose up --build
+# Build and start (MEDIA_ROOT, default /home/jetson, is mounted read-write at the same path)
+MEDIA_ROOT=/path/to/your/photos docker compose up --build
 
 # Or edit docker-compose.yml to hardcode the volume path
 docker compose up --build

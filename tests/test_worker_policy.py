@@ -77,11 +77,12 @@ class TestRecommend:
     def test_metadata_ops_can_exceed_the_old_fixed_default(self):
         assert recommend(OpKind.METADATA, PROFILES[Tier.NVME], legacy=4, cpu=8) == 16
 
-    def test_large_library_bump_only_on_fast_tiers(self):
+    def test_large_library_bump_only_on_fast_tiers(self, monkeypatch):
+        monkeypatch.setattr(config, 'LARGE_LIBRARY_WORKERS', 16)
         big = config.LARGE_LIBRARY_THRESHOLD
         nvme = recommend(OpKind.SCAN, PROFILES[Tier.NVME], legacy=32, cpu=4, file_count=big)
         hdd = recommend(OpKind.SCAN, PROFILES[Tier.HDD_INTERNAL], legacy=32, cpu=4, file_count=big)
-        assert nvme == min(config.LARGE_LIBRARY_WORKERS, 32)
+        assert nvme == 16
         assert hdd == 4
 
     def test_default_cpu_count_is_used(self, monkeypatch):
@@ -211,9 +212,9 @@ class TestCrossDrive:
     def test_repair_quarantine_on_same_drive(self, auto):
         auto['/nvme'] = PROFILES[Tier.NVME]
         d = resolve_workers(OpKind.REPAIR, ['/nvme/a'], destination='/nvme/trash',
-                            legacy_default=4, upper=16)
+                            legacy_default=4, upper=16, cpu=8)
         assert d.op is OpKind.REPAIR
-        assert d.workers == min(worker_policy.os.cpu_count() or 1, 16)
+        assert d.workers == 8
 
     def test_multiple_sources_take_the_minimum(self, auto):
         auto['/nvme'] = PROFILES[Tier.NVME]
@@ -240,10 +241,9 @@ class TestFloorCeiling:
         assert d.floor == 1
         assert d.ceiling <= config.HDD_ANALYSIS_WORKERS
 
-    def test_scan_ceiling_never_above_legacy(self, auto, monkeypatch):
-        monkeypatch.setattr(worker_policy.os, 'cpu_count', lambda: 8)
+    def test_scan_ceiling_never_above_legacy(self, auto):
         auto['/nvme'] = PROFILES[Tier.NVME]
-        d = resolve_workers(OpKind.SCAN, ['/nvme'], legacy_default=8)
+        d = resolve_workers(OpKind.SCAN, ['/nvme'], legacy_default=8, cpu=8)
         assert d.workers == 8
         assert d.ceiling == 8
 

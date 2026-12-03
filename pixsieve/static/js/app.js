@@ -226,6 +226,106 @@ function _initScanFolderList() {
     _addScanFolderRow();
 }
 
+
+// =============================================================
+// Folder picker (server-side browse; browsers can't expose real paths)
+// =============================================================
+const _fp = { target: null, path: '', parent: null };
+
+function _browseInto(input) {
+    if (!input) return;
+    _fp.target = input;
+    document.getElementById('folderPickerModal').classList.add('active');
+    _fpLoad(input.value.trim());
+}
+
+function _fpClose() {
+    document.getElementById('folderPickerModal').classList.remove('active');
+    _fp.target = null;
+}
+
+function _fpSelect() {
+    if (_fp.target && _fp.path) {
+        _fp.target.value = _fp.path;
+        _fp.target.dispatchEvent(new Event('input', { bubbles: true }));
+        _fp.target.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    _fpClose();
+}
+
+function _fpLoad(path) {
+    const list = document.getElementById('fpList');
+    list.innerHTML = '<p class="muted">Loading\u2026</p>';
+    fetch('/api/browse-folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            list.innerHTML = '<p class="text-danger">' + escapeHtml(data.error) + '</p>';
+            return;
+        }
+        _fp.path = data.path;
+        _fp.parent = data.parent;
+        document.getElementById('fpPath').value = data.path;
+        document.getElementById('fpUp').disabled = !data.parent;
+
+        const sc = document.getElementById('fpShortcuts');
+        sc.innerHTML = '';
+        data.shortcuts.forEach(s => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'fp-shortcut';
+            b.textContent = s.name;
+            b.title = s.path;
+            b.addEventListener('click', () => _fpLoad(s.path));
+            sc.appendChild(b);
+        });
+
+        list.innerHTML = '';
+        if (!data.folders.length) {
+            list.innerHTML = '<p class="muted">No subfolders. You can select this folder.</p>';
+            return;
+        }
+        const sep = data.path.includes('\\') && !data.path.includes('/') ? '\\' : '/';
+        data.folders.forEach(name => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'fp-item';
+            b.setAttribute('role', 'option');
+            b.textContent = '\uD83D\uDCC1 ' + name;
+            b.addEventListener('click', () => {
+                _fpLoad(data.path.replace(/[\\/]+$/, '') + sep + name);
+            });
+            list.appendChild(b);
+        });
+    })
+    .catch(err => {
+        list.innerHTML = '<p class="text-danger">Failed to browse: ' + escapeHtml(String(err)) + '</p>';
+    });
+}
+
+function _initFolderBrowseButtons() {
+    document.querySelectorAll('input[data-browse]').forEach(input => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-secondary btn-sm fp-browse-btn';
+        btn.textContent = 'Browse…';
+        btn.dataset.action = 'browse-folder';
+        btn.dataset.target = input.id;
+        const wrap = document.createElement('div');
+        wrap.className = 'fp-input-row';
+        input.replaceWith(wrap);
+        wrap.append(input, btn);
+    });
+    const pathInput = document.getElementById('fpPath');
+    if (pathInput) pathInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); _fpLoad(pathInput.value); }
+    });
+}
+
 function _addScanFolderRow(path) {
     const list = document.getElementById('scanFolderList');
     if (!list) return;
@@ -239,6 +339,7 @@ function _addScanFolderRow(path) {
                    role="combobox" aria-autocomplete="list" aria-expanded="false">
             <div class="autocomplete-list"></div>
         </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="browse-scan-folder">Browse…</button>
         <label class="pf-reference-toggle" title="Mark as reference folder — images here can never be deleted">
             <input type="radio" name="referenceFolder" class="pf-reference-radio">
             <span>Reference</span>
@@ -375,6 +476,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
         initTheme();
         _initScanFolderList();
+        _initFolderBrowseButtons();
         _initFilterWorker();
         _wireModalBackdropClose();
         checkForRecovery();
@@ -2283,6 +2385,12 @@ document.addEventListener('keydown', e => {
         _closeDropdownMenu('exportMenu', '[data-action="toggle-export-menu"]');
         _closeDropdownMenu('quickOpsMenu', '[data-action="toggle-quickops-menu"]');
 
+        // The folder picker stacks above every other modal.
+        if (document.getElementById('folderPickerModal').classList.contains('active')) {
+            _fpClose();
+            return;
+        }
+
         const action = _resolveEscapeAction({
             cacheModalActive: document.getElementById('cacheModal').classList.contains('active'),
             deleteModalActive,
@@ -3188,6 +3296,12 @@ document.addEventListener('click', e => {
         case 'confirm-autofill': _applyAutoFill(); break;
         case 'hide-autofill-modal': _hideAutoFillModal(); break;
         case 'add-scan-folder':    _addScanFolderRow(); break;
+        case 'browse-scan-folder': _browseInto(btn.closest('.scan-folder-row').querySelector('.pf-path')); break;
+        case 'browse-folder':      _browseInto(document.getElementById(btn.dataset.target)); break;
+        case 'fp-up':              if (_fp.parent) _fpLoad(_fp.parent); break;
+        case 'fp-go':              _fpLoad(document.getElementById('fpPath').value); break;
+        case 'fp-cancel':          _fpClose(); break;
+        case 'fp-select':          _fpSelect(); break;
         case 'remove-scan-folder': _removeScanFolderRow(btn); break;
         case 'copy-error-path': {
             const path = btn.dataset.path;

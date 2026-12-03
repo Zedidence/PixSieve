@@ -2,11 +2,18 @@ services:
   pixsieve:
     build: .
     ports:
-      - "5000:5000"
+      # Bound to localhost only; change to "5000:5000" to expose on LAN/tailnet
+      - "127.0.0.1:5000:5000"
+    # Run as the host user so renames/moves on mounted folders work and
+    # files keep your ownership (override with PUID/PGID if not 1000).
+    user: "${PUID:-1000}:${PGID:-1000}"
     volumes:
-      # Mount your photo library here (read-only recommended)
-      # Example: - /home/user/Photos:/photos:ro
-      - ${PHOTO_DIR:-./}:/photos:ro
+      # Mounted read-write at the SAME path as on the host, so you can type
+      # host paths (e.g. /home/jetson/Pictures/Intake/instagram) directly in
+      # the UI. Default is your home dir; set MEDIA_ROOT=/ for any folder.
+      - ${MEDIA_ROOT:-/home/jetson}:${MEDIA_ROOT:-/home/jetson}
+      # SD card, mounted at the same path as on the host
+      - /media/jetson/sdcard:/media/jetson/sdcard
     environment:
       - PYTHONUNBUFFERED=1
     restart: on-failure:5

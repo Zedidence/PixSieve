@@ -169,7 +169,7 @@
                     
                     <div class="form-group">
                         <label for="trashDirPreset">🗑️ Trash Directory (preset)</label>
-                        <input type="text" id="trashDirPreset" placeholder="Leave empty to set when deleting">
+                        <input type="text" id="trashDirPreset" data-browse placeholder="Leave empty to set when deleting">
                         <small>Where duplicates will be moved to (optional)</small>
                     </div>
                 </div>
@@ -467,7 +467,7 @@
                     <!-- Shared directory input -->
                     <div class="form-group">
                         <label for="opsDirectory">Target Directory</label>
-                        <input type="text" id="opsDirectory" placeholder="Enter full path (e.g., C:\Users\Photos)">
+                        <input type="text" id="opsDirectory" data-browse placeholder="Enter full path (e.g., C:\Users\Photos)">
                     </div>
 
                     <!-- Running indicator -->
@@ -519,7 +519,7 @@
                         </div>
                         <div class="form-group">
                             <label for="moveDestination">Destination Directory</label>
-                            <input type="text" id="moveDestination" placeholder="Enter destination path">
+                            <input type="text" id="moveDestination" data-browse placeholder="Enter destination path">
                         </div>
                         <div class="form-group">
                             <div class="checkbox-group">
@@ -789,7 +789,7 @@
                         </div>
                         <div class="form-group">
                             <label for="repairTrashDir">Trash Folder (absolute path)</label>
-                            <input type="text" id="repairTrashDir" placeholder="e.g., C:\Users\Photos\.trash">
+                            <input type="text" id="repairTrashDir" data-browse placeholder="e.g., C:\Users\Photos\.trash">
                             <small>Unfixable files are moved here. Created automatically if it doesn't exist.</small>
                         </div>
                         <div class="form-row">
@@ -862,7 +862,7 @@
                         </div>
                         <div class="form-group" id="pipeTrashDirGroup" style="display:none">
                             <label for="pipeTrashDir">Trash Folder (for repair step)</label>
-                            <input type="text" id="pipeTrashDir" placeholder="e.g., C:\Users\Photos\.trash">
+                            <input type="text" id="pipeTrashDir" data-browse placeholder="e.g., C:\Users\Photos\.trash">
                             <small>Unfixable files will be moved here.</small>
                         </div>
                         <div class="form-row">
@@ -910,6 +910,26 @@
         <button class="btn btn-sm btn-primary" data-action="undo">Undo</button>
     </div>
     
+    <!-- Folder Picker Modal -->
+    <div class="modal-overlay" id="folderPickerModal" role="dialog" aria-modal="true" aria-labelledby="folderPickerTitle">
+        <div class="modal folder-picker">
+            <h2 id="folderPickerTitle">📁 Choose Folder</h2>
+            <div class="fp-pathbar">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="fp-up" id="fpUp" title="Parent folder">⬆ Up</button>
+                <input type="text" id="fpPath" autocomplete="off" aria-label="Current folder path">
+                <button type="button" class="btn btn-secondary btn-sm" data-action="fp-go">Go</button>
+            </div>
+            <div class="fp-body">
+                <div class="fp-shortcuts" id="fpShortcuts"></div>
+                <div class="fp-list" id="fpList" role="listbox" aria-label="Folders"></div>
+            </div>
+            <div class="modal-buttons">
+                <button class="btn btn-secondary" data-action="fp-cancel">Cancel</button>
+                <button class="btn btn-primary" data-action="fp-select">Select This Folder</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Delete Confirmation Modal -->
     <div class="modal-overlay" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
         <div class="modal">
@@ -917,7 +937,7 @@
             <p id="deleteModalText">Are you sure you want to move X files to the trash folder?</p>
             <div class="form-group">
                 <label for="trashDir">Trash Directory</label>
-                <input type="text" id="trashDir" placeholder="e.g., C:\Duplicates_Trash">
+                <input type="text" id="trashDir" data-browse placeholder="e.g., C:\Duplicates_Trash">
             </div>
             <div class="ops-running" id="deleteProgress">
                 <div class="ops-run-header">

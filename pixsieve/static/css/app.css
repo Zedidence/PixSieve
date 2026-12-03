@@ -2391,3 +2391,58 @@ header p {
     font-weight: normal;
     margin-left: 10px;
 }
+
+/* ============================================================
+   Folder picker
+   ============================================================ */
+#folderPickerModal { z-index: 1003; }
+.folder-picker { max-width: 640px; }
+.fp-pathbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.fp-pathbar input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-overlay);
+    color: var(--text);
+}
+.fp-body { display: flex; gap: 12px; height: 320px; margin-bottom: 16px; }
+.fp-shortcuts {
+    flex: 0 0 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-right: 1px solid var(--border);
+    padding-right: 8px;
+}
+.fp-list { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.fp-shortcut, .fp-item {
+    flex: 0 0 auto;
+    min-height: 40px;
+    line-height: 1.6;
+    box-sizing: border-box;
+    background: none;
+    border: 0;
+    color: var(--text);
+    text-align: left;
+    padding: 8px 12px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    font: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.fp-shortcut { font-size: 0.85rem; color: var(--text-muted); }
+.fp-shortcut:hover, .fp-item:hover, .fp-item:focus-visible, .fp-shortcut:focus-visible {
+    background: var(--bg-overlay);
+}
+.fp-input-row { display: flex; gap: 8px; align-items: center; }
+.fp-input-row input { flex: 1; min-width: 0; }
+.fp-browse-btn { white-space: nowrap; }
+@media (max-width: 560px) {
+    .fp-body { flex-direction: column; height: 380px; }
+    .fp-shortcuts { flex: 0 0 auto; max-height: 90px; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
+}

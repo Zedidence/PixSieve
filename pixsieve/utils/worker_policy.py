@@ -278,10 +278,11 @@ def _combine(
     dest_op: OpKind | None,
     legacy: int,
     file_count: int | None,
+    cpu: int | None = None,
 ) -> int:
-    counts = [recommend(op, p, legacy=legacy, file_count=file_count) for p in sources]
+    counts = [recommend(op, p, legacy=legacy, cpu=cpu, file_count=file_count) for p in sources]
     if dest is not None and dest_op is not None:
-        counts.append(recommend(dest_op, dest, legacy=legacy, file_count=file_count))
+        counts.append(recommend(dest_op, dest, legacy=legacy, cpu=cpu, file_count=file_count))
     return min(counts) if counts else _clamp(legacy)
 
 
@@ -297,6 +298,7 @@ def resolve_workers(
     overrides: Mapping[str, str] | None = None,
     allow_probe: bool = True,
     upper: int = MAX_WORKERS,
+    cpu: int | None = None,
 ) -> WorkerDecision:
     """
     Decide the worker count for an operation.
@@ -315,6 +317,7 @@ def resolve_workers(
         overrides: Extra {path_prefix: spec} storage overrides for this call.
         allow_probe: Permit the I/O probe for ambiguous drives.
         upper: Maximum the caller's API accepts.
+        cpu: CPU count for CPU-scaled table entries (default: os.cpu_count()).
     """
     source_paths = [sources] if isinstance(sources, (str, os.PathLike)) else list(sources)
     source_paths = [str(p) for p in source_paths]
@@ -325,7 +328,7 @@ def resolve_workers(
         decision = WorkerDecision(requested, 'user', f'{_plural(requested)} (set explicitly)', op)
         if config.AUTO_WORKERS:
             decision = _warn_if_excessive(decision, source_paths, destination, legacy,
-                                          file_count, overrides)
+                                          file_count, overrides, cpu)
         return decision
 
     if config.ENV_WORKERS is not None:
@@ -370,7 +373,7 @@ def resolve_workers(
             profiles=profiles,
         )
 
-    n = _clamp(_combine(effective_op, source_profiles, dest_profile, dest_op, legacy, file_count), upper)
+    n = _clamp(_combine(effective_op, source_profiles, dest_profile, dest_op, legacy, file_count, cpu), upper)
     if probe_info and probe_info.get('step', 0) < 0:
         n = ladder_step(n, -1) if n > 1 else 1
 
@@ -397,12 +400,13 @@ def _warn_if_excessive(
     legacy: int,
     file_count: int | None,
     overrides: Mapping[str, str] | None,
+    cpu: int | None = None,
 ) -> WorkerDecision:
     """Log (but honor) an explicit count far above what a slow drive handles well."""
     try:
         auto = resolve_workers(
             decision.op, source_paths, legacy_default=legacy, destination=destination,
-            file_count=file_count, overrides=overrides, allow_probe=False,
+            file_count=file_count, overrides=overrides, allow_probe=False, cpu=cpu,
         )
     except Exception:
         return decision
