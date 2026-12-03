@@ -167,6 +167,24 @@ def initialize_schema(conn: sqlite3.Connection) -> None:
     _add_column_if_missing(conn, "ALTER TABLE images ADD COLUMN sharpness_score REAL DEFAULT 0")
     _add_column_if_missing(conn, "ALTER TABLE images ADD COLUMN capture_date REAL DEFAULT NULL")
 
+    # Records whether the analysis that wrote a row was asked for a perceptual
+    # hash. Without it, an exact-only scan (which skips pHash but still caches
+    # the row) is indistinguishable from a full scan whose pHash legitimately
+    # came out empty, so a later perceptual scan would take the row as a 100%
+    # cache hit and silently never compare those images. Additive, so no
+    # SCHEMA_VERSION bump (that would force re-analysis of every file).
+    #
+    # Backfill: any row that already has a pHash was obviously attempted.
+    # Legacy rows with an empty pHash stay 0 ("unknown") on purpose - they are
+    # re-analyzed once by the next perceptual scan, which both repairs rows
+    # poisoned by earlier exact-only scans and records the answer for failures.
+    # Idempotent (touches nothing once converged), so safe to run every startup.
+    _add_column_if_missing(conn, "ALTER TABLE images ADD COLUMN phash_attempted INTEGER DEFAULT 0")
+    conn.execute(
+        "UPDATE images SET phash_attempted = 1 "
+        "WHERE phash_attempted = 0 AND perceptual_hash IS NOT NULL AND perceptual_hash != ''"
+    )
+
     # Update schema version
     conn.execute("""
         INSERT OR REPLACE INTO meta (key, value)

@@ -537,3 +537,98 @@ class TestAnalyzeImagesStreaming:
         # Discovery should stop after (at most) the first couple of chunks
         # rather than walking the whole generator.
         assert len(results) < len(paths)
+
+
+class TestExactOnlyScanDoesNotPoisonCache:
+    """
+    Regression: an exact-only scan (calculate_phash=False) caches rows with no
+    perceptual hash. A later perceptual scan used to take them as 100% cache
+    hits and silently skip them in perceptual matching (the log only showed
+    "Cache: N hits, 0 misses"). Such rows must be re-analyzed instead.
+    """
+
+    @pytest.fixture
+    def cache(self, temp_cache_db, monkeypatch):
+        from pixsieve.database import ImageCache
+        import pixsieve.scanner.parallel as parallel_mod
+
+        c = ImageCache(db_path=temp_cache_db)
+        monkeypatch.setattr(parallel_mod, 'get_cache', lambda: c)
+        return c
+
+    @staticmethod
+    def _chunks(paths):
+        yield list(paths)
+
+    def test_parallel_scan_reanalyzes_rows_cached_without_phash(self, sample_images, cache):
+        paths = [sample_images['unique'], sample_images['identical1']]
+
+        first, s1 = analyze_images_parallel(
+            paths, use_cache=True, show_progress=False, calculate_phash=False)
+        assert s1.cache_misses == 2
+        assert all(r.perceptual_hash == "" for r in first)
+
+        second, s2 = analyze_images_parallel(
+            paths, use_cache=True, show_progress=False, calculate_phash=True)
+        assert s2.cache_hits == 0 and s2.cache_misses == 2
+        assert all(r.perceptual_hash for r in second)
+
+        # Now fully cached with hashes: a third perceptual scan is all hits.
+        third, s3 = analyze_images_parallel(
+            paths, use_cache=True, show_progress=False, calculate_phash=True)
+        assert s3.cache_hits == 2 and s3.cache_misses == 0
+        assert all(r.perceptual_hash for r in third)
+
+    def test_streaming_scan_reanalyzes_rows_cached_without_phash(self, sample_images, cache):
+        paths = [sample_images['unique'], sample_images['identical1']]
+
+        analyze_images_streaming(self._chunks(paths), use_cache=True, calculate_phash=False)
+        results, stats = analyze_images_streaming(
+            self._chunks(paths), use_cache=True, calculate_phash=True)
+
+        assert stats.cache_hits == 0 and stats.cache_misses == 2
+        assert all(r.perceptual_hash for r in results)
+
+    def test_streaming_phash_flag_is_evaluated_per_chunk(self, sample_images, cache):
+        """The API flips exact_only mid-scan via a callable; lookups must follow it."""
+        paths = [sample_images['unique'], sample_images['identical1']]
+        analyze_images_streaming(self._chunks(paths), use_cache=True, calculate_phash=False)
+
+        results, stats = analyze_images_streaming(
+            self._chunks(paths), use_cache=True, calculate_phash=lambda: True)
+        assert stats.cache_misses == 2
+        assert all(r.perceptual_hash for r in results)
+
+        # And a callable that says "no pHash needed" keeps serving the cache.
+        _, stats = analyze_images_streaming(
+            self._chunks(paths), use_cache=True, calculate_phash=lambda: False)
+        assert stats.cache_hits == 2
+
+    def test_exact_only_scan_after_full_scan_keeps_cached_phashes(self, sample_images, cache):
+        """Exact-only must be a pure cache hit and must not downgrade the rows."""
+        paths = [sample_images['unique'], sample_images['identical1']]
+        analyze_images_parallel(paths, use_cache=True, show_progress=False, calculate_phash=True)
+
+        _, stats = analyze_images_parallel(
+            paths, use_cache=True, show_progress=False, calculate_phash=False)
+        assert stats.cache_hits == 2 and stats.cache_misses == 0
+
+        again, stats = analyze_images_parallel(
+            paths, use_cache=True, show_progress=False, calculate_phash=True)
+        assert stats.cache_hits == 2
+        assert all(r.perceptual_hash for r in again)
+
+    def test_phash_that_fails_is_not_reanalyzed_every_scan(self, sample_images, cache):
+        """'Attempted but empty' must stay a hit, or such files re-decode forever."""
+        calls = []
+
+        def failing_phash_analyzer(path, calculate_phash=True, calculate_hash=True):
+            calls.append(path)
+            return ImageInfo(path=path, file_size=1, file_hash="h", phash_attempted=calculate_phash)
+
+        paths = [sample_images['unique']]
+        for _ in range(2):
+            analyze_images_parallel(
+                paths, use_cache=True, show_progress=False,
+                calculate_phash=True, analyze_fn=failing_phash_analyzer)
+        assert len(calls) == 1

@@ -34,9 +34,38 @@ _INSERT_SQL = """
         width, height, pixel_count, bit_depth, format,
         file_hash, perceptual_hash, quality_score,
         dominant_color, error, media_type, duration,
-        sharpness_score, capture_date
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sharpness_score, capture_date, phash_attempted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
+
+
+def _info_to_row(info: ImageInfo, mtime: float, cache_key: str) -> tuple:
+    """Build the _INSERT_SQL parameter tuple for one ImageInfo."""
+    return (
+        info.path, info.file_size, mtime, cache_key,
+        info.width, info.height, info.pixel_count,
+        info.bit_depth, info.format,
+        info.file_hash, info.perceptual_hash,
+        info.quality_score, info.dominant_color, info.error,
+        info.media_type, info.duration,
+        info.sharpness_score, info.capture_date,
+        # A row that carries a hash was necessarily attempted, even if the
+        # caller built the ImageInfo by hand without setting the flag.
+        1 if (info.phash_attempted or info.perceptual_hash) else 0,
+    )
+
+
+def _lacks_requested_phash(info: ImageInfo) -> bool:
+    """
+    True if a cached record can't satisfy a lookup that needs a perceptual hash.
+
+    That is a record written by an analysis that never tried to compute one
+    (e.g. an exact-only scan): it has no pHash and no record of an attempt.
+    Serving it as a hit would make a later perceptual scan silently skip the
+    image. Records with an error are exempt - re-analyzing them can't produce
+    a hash, and the cached error is what the scan should report.
+    """
+    return not info.perceptual_hash and not info.phash_attempted and not info.error
 
 
 class CacheOperations:
@@ -60,12 +89,15 @@ class CacheOperations:
     # Read operations
     # ------------------------------------------------------------------
 
-    def get(self, filepath: str) -> Optional[ImageInfo]:
+    def get(self, filepath: str, require_phash: bool = False) -> Optional[ImageInfo]:
         """
         Get cached image info if available and still valid.
 
         Args:
             filepath: Path to the image file
+            require_phash: The caller needs a perceptual hash. A cached record
+                that was written without one being attempted (an exact-only
+                scan) is then reported as a miss so it gets re-analyzed.
 
         Returns:
             ImageInfo if cached and valid, None otherwise
@@ -86,6 +118,9 @@ class CacheOperations:
                 if row:
                     info = row_to_imageinfo(row)
 
+            if row and require_phash and _lacks_requested_phash(info):
+                return None
+
             if row:
                 # F1: async last_accessed update — non-critical, no need to block
                 def _touch(conn, _key=cache_key):
@@ -104,6 +139,7 @@ class CacheOperations:
 
     def get_batch(
         self, filepaths: list[str], max_workers: Optional[int] = None,
+        require_phash: bool = False,
     ) -> dict[str, Optional[ImageInfo]]:
         """
         Get cached info for multiple files efficiently.
@@ -116,6 +152,10 @@ class CacheOperations:
             filepaths: List of file paths
             max_workers: Threads for the stat() fan-out - pass the drive-aware
                 STAT count from utils/worker_policy.py; None uses _STAT_WORKERS.
+            require_phash: The caller needs perceptual hashes. Cached records
+                written without one being attempted (an exact-only scan) are
+                reported as misses so they get re-analyzed, instead of being
+                served as hits that a perceptual scan would silently skip.
 
         Returns:
             Dict mapping filepath to ImageInfo (or None if not cached)
@@ -188,7 +228,10 @@ class CacheOperations:
                     for row in rows:
                         filepath = cache_keys.get(row['cache_key'])
                         if filepath is not None:
-                            results[filepath] = row_to_imageinfo(row)
+                            info = row_to_imageinfo(row)
+                            if require_phash and _lacks_requested_phash(info):
+                                continue
+                            results[filepath] = info
                             all_hit_keys.append(row['cache_key'])
 
         except Exception as e:
@@ -235,15 +278,7 @@ class CacheOperations:
 
             # Write operations use exclusive lock
             with self.conn_mgr.connection(exclusive=True) as conn:
-                conn.execute(_INSERT_SQL, (
-                    info.path, info.file_size, mtime, cache_key,
-                    info.width, info.height, info.pixel_count,
-                    info.bit_depth, info.format,
-                    info.file_hash, info.perceptual_hash,
-                    info.quality_score, info.dominant_color, info.error,
-                    info.media_type, info.duration,
-                    info.sharpness_score, info.capture_date,
-                ))
+                conn.execute(_INSERT_SQL, _info_to_row(info, mtime, cache_key))
 
             return True
 
@@ -269,15 +304,7 @@ class CacheOperations:
 
             mtime, size = get_file_stats(info.path)
             cache_key = make_cache_key(info.path, mtime, size)
-            row = (
-                info.path, info.file_size, mtime, cache_key,
-                info.width, info.height, info.pixel_count,
-                info.bit_depth, info.format,
-                info.file_hash, info.perceptual_hash,
-                info.quality_score, info.dominant_color, info.error,
-                info.media_type, info.duration,
-                info.sharpness_score, info.capture_date,
-            )
+            row = _info_to_row(info, mtime, cache_key)
 
             def _write(conn, _row=row):
                 conn.execute(_INSERT_SQL, _row)
@@ -430,15 +457,7 @@ class CacheOperations:
                     continue
                 mtime, size = get_file_stats(info.path)
                 cache_key = make_cache_key(info.path, mtime, size)
-                rows.append((
-                    info.path, info.file_size, mtime, cache_key,
-                    info.width, info.height, info.pixel_count,
-                    info.bit_depth, info.format,
-                    info.file_hash, info.perceptual_hash,
-                    info.quality_score, info.dominant_color, info.error,
-                    info.media_type, info.duration,
-                    info.sharpness_score, info.capture_date,
-                ))
+                rows.append(_info_to_row(info, mtime, cache_key))
             except Exception:
                 continue
         return rows

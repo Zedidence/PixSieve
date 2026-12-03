@@ -55,9 +55,13 @@ class ImageCache:
             initialize_schema(conn)
 
     # Delegate to CacheOperations
-    def get(self, filepath: str) -> Optional[ImageInfo]:
-        """Get cached image info if available and still valid."""
-        return self._operations.get(filepath)
+    def get(self, filepath: str, require_phash: bool = False) -> Optional[ImageInfo]:
+        """Get cached image info if available and still valid.
+
+        With require_phash, a record cached without a perceptual-hash attempt
+        (an exact-only scan) is reported as a miss.
+        """
+        return self._operations.get(filepath, require_phash=require_phash)
 
     def put(self, info: ImageInfo) -> bool:
         """Cache an ImageInfo object."""
@@ -65,9 +69,16 @@ class ImageCache:
 
     def get_batch(
         self, filepaths: list[str], max_workers: Optional[int] = None,
+        require_phash: bool = False,
     ) -> dict[str, Optional[ImageInfo]]:
-        """Get cached info for multiple files efficiently."""
-        return self._operations.get_batch(filepaths, max_workers=max_workers)
+        """Get cached info for multiple files efficiently.
+
+        With require_phash, records cached without a perceptual-hash attempt
+        (an exact-only scan) are reported as misses so they get re-analyzed.
+        """
+        return self._operations.get_batch(
+            filepaths, max_workers=max_workers, require_phash=require_phash,
+        )
 
     def put_batch(self, images: list[ImageInfo]) -> int:
         """Cache multiple ImageInfo objects efficiently."""

@@ -397,3 +397,98 @@ class TestBackgroundWriterShutdown:
         mgr.__del__()
         assert time.monotonic() - start < 1.0
         assert registered == []
+
+
+class TestPerceptualHashRequirement:
+    """
+    A row cached by an exact-only scan has no pHash. A later perceptual scan
+    must treat it as a miss (re-analyze) rather than a hit that perceptual
+    matching silently skips - but a row where pHash was attempted and came
+    out empty, or that carries an error, must stay a hit so it isn't
+    re-analyzed on every scan.
+    """
+
+    @staticmethod
+    def _info(path, **kw):
+        return ImageInfo(path=path, file_size=os.path.getsize(path), file_hash="h", **kw)
+
+    def test_row_without_phash_attempt_is_a_miss_when_phash_required(self, temp_cache_db, sample_images):
+        cache = ImageCache(db_path=temp_cache_db)
+        path = sample_images['unique']
+        cache.put(self._info(path))  # exact-only: no pHash, no attempt
+
+        assert cache.get_batch([path])[path] is not None  # exact-only caller: hit
+        assert cache.get_batch([path], require_phash=True)[path] is None
+        assert cache.get(path) is not None
+        assert cache.get(path, require_phash=True) is None
+
+    def test_row_with_phash_is_a_hit_when_phash_required(self, temp_cache_db, sample_images):
+        cache = ImageCache(db_path=temp_cache_db)
+        path = sample_images['unique']
+        cache.put(self._info(path, perceptual_hash="ab" * 32))
+
+        got = cache.get_batch([path], require_phash=True)[path]
+        assert got is not None
+        assert got.perceptual_hash == "ab" * 32
+        assert got.phash_attempted is True  # a hash implies an attempt
+        assert cache.get(path, require_phash=True) is not None
+
+    def test_attempted_but_empty_phash_stays_a_hit(self, temp_cache_db, sample_images):
+        """A genuine pHash failure must not be re-analyzed on every scan."""
+        cache = ImageCache(db_path=temp_cache_db)
+        path = sample_images['unique']
+        cache.put(self._info(path, phash_attempted=True))
+
+        got = cache.get_batch([path], require_phash=True)[path]
+        assert got is not None
+        assert got.perceptual_hash == ""
+        assert cache.get(path, require_phash=True) is not None
+
+    def test_error_row_stays_a_hit_when_phash_required(self, temp_cache_db, sample_images):
+        """Re-analyzing a failed file can't produce a hash; keep the cached error."""
+        cache = ImageCache(db_path=temp_cache_db)
+        path = sample_images['unique']
+        cache.put(self._info(path, error="Corrupt or truncated image"))
+
+        assert cache.get_batch([path], require_phash=True)[path] is not None
+
+    def test_all_write_paths_persist_the_flag(self, temp_cache_db, sample_images):
+        """put(), put_batch() and put_async() all go through the same row builder."""
+        cache = ImageCache(db_path=temp_cache_db)
+        p_put, p_batch, p_async = (
+            sample_images['unique'], sample_images['identical1'], sample_images['identical2'],
+        )
+        cache.put(self._info(p_put, phash_attempted=True))
+        cache.put_batch([self._info(p_batch, phash_attempted=True)])
+        cache.put_async(self._info(p_async, phash_attempted=True))
+
+        got = cache.get_batch([p_put, p_batch, p_async], require_phash=True)
+        assert all(v is not None and v.phash_attempted for v in got.values())
+
+    @pytest.mark.skipif(
+        __import__('sqlite3').sqlite_version_info < (3, 35, 0),
+        reason="ALTER TABLE DROP COLUMN needs SQLite 3.35+",
+    )
+    def test_migration_adds_column_and_backfills_existing_rows(self, temp_cache_db, sample_images):
+        """
+        Simulate a cache written before the column existed: rows that already
+        hold a pHash become 'attempted'; rows with none stay 'unknown' so the
+        next perceptual scan re-analyzes (and so repairs) them once.
+        """
+        import sqlite3
+
+        with_hash, without_hash = sample_images['unique'], sample_images['identical1']
+        cache = ImageCache(db_path=temp_cache_db)
+        cache.put(self._info(with_hash, perceptual_hash="cd" * 32))
+        cache.put(self._info(without_hash))
+        cache.flush_writes()
+
+        conn = sqlite3.connect(temp_cache_db)
+        conn.execute("ALTER TABLE images DROP COLUMN phash_attempted")
+        conn.commit()
+        conn.close()
+
+        cache = ImageCache(db_path=temp_cache_db)  # re-runs initialize_schema
+        got = cache.get_batch([with_hash, without_hash], require_phash=True)
+        assert got[with_hash] is not None
+        assert got[without_hash] is None

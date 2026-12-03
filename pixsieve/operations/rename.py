@@ -221,9 +221,10 @@ def rename_by_parent(
             stats['errors'] += 1
             continue
 
-        # If no subfolders, treat the parent itself as the target
-        if not subfolders:
-            subfolders = [""]
+        # The parent itself is always a target ("" = files directly in
+        # name_path, named Name_N), in addition to any subfolders. Loose
+        # files next to subfolders used to be silently ignored.
+        subfolders = [""] + subfolders
 
         for subfolder_name in subfolders:
             target_dir = (name_path / subfolder_name) if subfolder_name else name_path

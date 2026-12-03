@@ -58,7 +58,9 @@ def analyze_image(
         ImageInfo object with all extracted metadata
     """
     filepath = str(filepath)
-    info = ImageInfo(path=filepath)
+    # phash_attempted is recorded even if the pHash step later fails, so the
+    # cache can tell "tried, came out empty" from "never tried" (exact-only).
+    info = ImageInfo(path=filepath, phash_attempted=calculate_phash)
 
     try:
         # File size - check file exists and is accessible first

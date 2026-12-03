@@ -119,6 +119,27 @@ class TestRenameByParent:
         renamed = list(folder.glob("MyFolder_*.jpg"))
         assert len(renamed) == 1
 
+    def test_loose_files_alongside_subfolders(self, temp_dir):
+        """Files directly in Name/ are renamed even when subfolders exist."""
+        artist = temp_dir / "ArtistA"
+        album = artist / "AlbumX"
+        album.mkdir(parents=True)
+        (artist / "loose1.jpg").write_text("data")
+        (artist / "loose2.jpeg").write_text("data")
+        (album / "song.jpg").write_text("data")
+
+        stats = rename_by_parent(temp_dir, dry_run=False)
+
+        assert stats['renamed'] == 3
+        assert sorted(p.name for p in artist.iterdir() if p.is_file()) == [
+            "ArtistA_1.jpg", "ArtistA_2.jpeg"]
+        assert (album / "ArtistA_AlbumX_1.jpg").exists()
+
+        # Second run is a no-op
+        stats = rename_by_parent(temp_dir, dry_run=False)
+        assert stats['renamed'] == 0
+        assert stats['skipped'] == 3
+
     def test_invalid_directory(self, temp_dir):
         """Invalid directory returns zero stats."""
         stats = rename_by_parent(temp_dir / "nonexistent")

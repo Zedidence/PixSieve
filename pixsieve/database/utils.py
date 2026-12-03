@@ -114,6 +114,14 @@ def row_to_imageinfo(row: sqlite3.Row) -> ImageInfo:
     except (IndexError, KeyError):
         capture_date = None
 
+    # phash_attempted may not exist on older DB rows - fall back to "attempted
+    # iff there is a hash", which is exactly what the schema backfill does.
+    perceptual_hash = row['perceptual_hash'] or ""
+    try:
+        phash_attempted = bool(row['phash_attempted']) or bool(perceptual_hash)
+    except (IndexError, KeyError):
+        phash_attempted = bool(perceptual_hash)
+
     return ImageInfo(
         path=row['path'],
         file_size=row['file_size'],
@@ -123,7 +131,7 @@ def row_to_imageinfo(row: sqlite3.Row) -> ImageInfo:
         bit_depth=row['bit_depth'] or 0,
         format=row['format'] or "",
         file_hash=row['file_hash'] or "",
-        perceptual_hash=row['perceptual_hash'] or "",
+        perceptual_hash=perceptual_hash,
         quality_score=row['quality_score'] or 0.0,
         dominant_color=dominant_color,
         error=row['error'],
@@ -131,6 +139,7 @@ def row_to_imageinfo(row: sqlite3.Row) -> ImageInfo:
         duration=duration,
         sharpness_score=sharpness_score,
         capture_date=capture_date,
+        phash_attempted=phash_attempted,
     )
 
 

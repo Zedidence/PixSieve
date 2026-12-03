@@ -238,6 +238,7 @@ root_dir/
       img2.jpg  ->  ArtistA_AlbumX_2.jpg
     AlbumY/
       img1.jpg  ->  ArtistA_AlbumY_1.jpg
+    loose.jpg   ->  ArtistA_1.jpg      (files directly in ArtistA/ are renamed too)
   ArtistB/
     img1.jpg    ->  ArtistB_1.jpg
 ```

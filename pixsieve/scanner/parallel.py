@@ -141,7 +141,12 @@ def analyze_images_parallel(
     to_analyze: list[str] = []
 
     if cache:
-        cached_results = cache.get_batch(filepaths, max_workers=stat_workers)
+        # A cached row from an exact-only scan has no pHash; when this scan
+        # needs pHashes it must count as a miss, not a hit that perceptual
+        # matching then silently skips.
+        cached_results = cache.get_batch(
+            filepaths, max_workers=stat_workers, require_phash=calculate_phash,
+        )
         for filepath in filepaths:
             cached = cached_results.get(filepath)
             if cached is not None:
@@ -363,7 +368,14 @@ def analyze_images_streaming(
                         )
 
                     if cache:
-                        cached_results = cache.get_batch(chunk, max_workers=stat_workers)
+                        # calculate_phash may flip mid-scan (the API's large-
+                        # collection auto-disable), so evaluate it per chunk.
+                        # Rows cached without a pHash attempt are misses when
+                        # this chunk needs pHashes (see analyze_images_parallel).
+                        need_phash = calculate_phash() if callable(calculate_phash) else calculate_phash
+                        cached_results = cache.get_batch(
+                            chunk, max_workers=stat_workers, require_phash=need_phash,
+                        )
                         to_submit = []
                         for fp in chunk:
                             cached = cached_results.get(fp)

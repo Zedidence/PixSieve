@@ -54,7 +54,7 @@ def analyze_video(
         ImageInfo object with all extracted metadata (media_type="video")
     """
     filepath = str(filepath)
-    info = ImageInfo(path=filepath, media_type="video")
+    info = ImageInfo(path=filepath, media_type="video", phash_attempted=calculate_phash)
 
     try:
         if not os.path.exists(filepath):

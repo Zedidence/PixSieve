@@ -46,6 +46,12 @@ class ImageInfo:
         capture_date: EXIF DateTimeOriginal as a Unix timestamp, or None if
             absent/unparseable/not an image. Used by utils/selection.py's
             NEWEST/OLDEST strategies in preference to filesystem mtime.
+        phash_attempted: True if the analysis that produced this record was
+            asked to compute a perceptual hash (calculate_phash=True). Lets
+            the cache tell "pHash never computed" (an exact-only scan, which
+            must not satisfy a later perceptual scan) apart from "pHash was
+            attempted but is legitimately empty" (e.g. it failed for this
+            file), so the latter isn't re-analyzed on every scan.
     """
     path: str
     file_size: int = 0
@@ -63,6 +69,7 @@ class ImageInfo:
     duration: float = 0.0  # seconds; 0.0 for images
     sharpness_score: float = 0.0
     capture_date: Optional[float] = None  # Unix timestamp, or None
+    phash_attempted: bool = False
     # Runtime-only: which scan root this image was discovered under was the
     # reference folder. Never persisted to the analysis cache (cache rows are
     # reused across unrelated scans, so this must be re-stamped per scan).
