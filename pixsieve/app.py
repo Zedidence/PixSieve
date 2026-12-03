@@ -206,6 +206,12 @@ def main():
         help='Port to run the server on (default: 5000)'
     )
     parser.add_argument(
+        '--host',
+        type=str,
+        default='127.0.0.1',
+        help='Address to bind (default: 127.0.0.1; use 0.0.0.0 inside a container)'
+    )
+    parser.add_argument(
         '--no-browser',
         action='store_true',
         help='Do not automatically open browser'
@@ -275,7 +281,7 @@ def main():
     # Run Flask
     try:
         app.run(
-            host='127.0.0.1',
+            host=args.host,
             port=port,
             debug=False,
             threaded=True,

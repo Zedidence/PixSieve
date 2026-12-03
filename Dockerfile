@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Install system dependencies for Pillow and OpenCV
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1-mesa-glx \
+    libgl1 \
     libglib2.0-0 \
     libgomp1 \
     libjpeg62-turbo \
@@ -31,4 +31,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/ping').read()" || exit 1
 
 # Run PixSieve without opening a browser (headless server mode)
-CMD ["python", "-m", "pixsieve.app", "--no-browser", "--port", "5000"]
+CMD ["python", "-m", "pixsieve.app", "--no-browser", "--host", "0.0.0.0", "--port", "5000"]

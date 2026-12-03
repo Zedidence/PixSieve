@@ -9,6 +9,7 @@ itself is exercised with injected readers that emulate a seek-bound drive
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -127,59 +128,80 @@ def big_files(tmp_path):
     return paths
 
 
-class _Reader:
-    def __init__(self, delay, serial):
-        self.delay = delay
-        self.lock = threading.Lock() if serial else None
+class _FakeDevice:
+    """
+    A drive emulated in virtual time, so results don't depend on sleep()
+    granularity or a loaded machine. Pass `clock`, `reader` and `stat` to
+    probe_device(). Each thread keeps its own virtual time, starting from
+    the latest time any thread has reached; a read advances it by `delay_ms`.
+    A serial device serves one read at a time (a seek-bound disk); a
+    parallel one serves every thread at once. stat() reports large files,
+    so the probe runs with its real zone geometry and phase length and never
+    runs out of blocks. The budget is raised only to give the threads real
+    time to reach the probe's barrier; it doesn't change what is measured.
+    """
+
+    FILE_SIZE = 64 * 1024 * 1024
+
+    def __init__(self, delay_ms, serial):
+        self.delay = delay_ms / 1000
+        self.serial = serial
         self.prepared = 0
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._latest = 0.0
+        self._device_free = 0.0
+        self.files = [f'/fake/f{i}' for i in range(io_probe._READ_FILES)]
+
+    def clock(self):
+        now = getattr(self._local, 'now', None)
+        if now is None:
+            with self._lock:
+                now = self._local.now = self._latest
+        return now
+
+    def stat(self, path):
+        return SimpleNamespace(st_size=self.FILE_SIZE)
 
     def prepare(self, paths):
         self.prepared += 1
 
     def __call__(self, path, offset, size):
-        if self.lock:
-            with self.lock:
-                time.sleep(self.delay)
-        else:
-            time.sleep(self.delay)
+        now = self.clock()
+        with self._lock:
+            begin = max(now, self._device_free) if self.serial else now
+            done = begin + self.delay
+            if self.serial:
+                self._device_free = done
+            self._latest = max(self._latest, done)
+        self._local.now = done
         return size
+
+    def probe(self, **kwargs):
+        return io_probe.probe_device(self.files, reader=self, stat=self.stat, clock=self.clock,
+                                     budget_ms=10_000, hard_timeout_ms=10_000, **kwargs)
 
 
 class TestProbeDevice:
-    @pytest.fixture(autouse=True)
-    def _roomy_timing(self, monkeypatch):
-        """
-        The fake readers emulate latency with time.sleep(), which is coarse on
-        some platforms (~15.6ms ticks on Windows before Python 3.11, overshoot
-        on macOS CI runners). A longer phase and smaller zones keep enough
-        samples per phase for the probe to report a result.
-        """
-        monkeypatch.setattr(io_probe, '_PHASE_MS', 400)
-        monkeypatch.setattr(io_probe, '_ZONE', 16 * 1024)
-        monkeypatch.setattr(io_probe, '_MIN_READ_FILE', 32 * 1024)
-
-    def test_serial_device_shows_no_concurrency_gain(self, big_files):
-        result = io_probe.probe_device(big_files, reader=_Reader(0.003, serial=True),
-                                       budget_ms=3000, hard_timeout_ms=8000)
+    def test_serial_device_shows_no_concurrency_gain(self):
+        result = _FakeDevice(3, serial=True).probe()
         assert result is not None
-        assert result.concurrency_gain < 2.0
-        assert result.mean_read_ms >= 2.5
+        assert result.concurrency_gain == pytest.approx(1.0)
+        assert result.mean_read_ms == pytest.approx(3.0)
         assert not result.cached_suspect
 
-    def test_parallel_device_shows_concurrency_gain(self, big_files):
-        result = io_probe.probe_device(big_files, reader=_Reader(0.003, serial=False),
-                                       budget_ms=3000, hard_timeout_ms=8000)
+    def test_parallel_device_shows_concurrency_gain(self):
+        result = _FakeDevice(3, serial=False).probe()
         assert result is not None
-        assert result.concurrency_gain > 2.0
+        assert result.concurrency_gain == pytest.approx(io_probe._CONCURRENCY)
 
-    def test_prepare_called_outside_timing(self, big_files):
-        reader = _Reader(0.001, serial=False)
-        io_probe.probe_device(big_files, reader=reader, budget_ms=3000, hard_timeout_ms=8000)
-        assert reader.prepared == 1 + io_probe._CONCURRENCY
+    def test_prepare_called_outside_timing(self):
+        device = _FakeDevice(1, serial=False)
+        device.probe()
+        assert device.prepared == 1 + io_probe._CONCURRENCY
 
-    def test_instant_reads_are_flagged_as_cached(self, big_files):
-        result = io_probe.probe_device(big_files, reader=lambda p, o, s: s,
-                                       budget_ms=3000, hard_timeout_ms=8000)
+    def test_instant_reads_are_flagged_as_cached(self):
+        result = _FakeDevice(0.005, serial=False).probe()
         assert result is not None
         assert result.cached_suspect
 
@@ -195,11 +217,22 @@ class TestProbeDevice:
         assert io_probe.probe_device([]) is None
 
     def test_hung_reader_hits_hard_deadline(self, big_files):
+        called, release = threading.Event(), threading.Event()
+
+        def hung(path, offset, size):
+            called.set()
+            release.wait(5)
+            return size
+
         start = time.monotonic()
-        result = io_probe.probe_device(big_files, reader=lambda p, o, s: time.sleep(2),
-                                       budget_ms=50, hard_timeout_ms=150)
+        try:
+            result = io_probe.probe_device(big_files, reader=hung, hard_timeout_ms=150)
+            elapsed = time.monotonic() - start
+        finally:
+            release.set()
+        assert called.is_set()
         assert result is None
-        assert time.monotonic() - start < 1.5
+        assert elapsed < 1.5
 
     def test_reader_errors_yield_none(self, big_files):
         def broken(path, offset, size):

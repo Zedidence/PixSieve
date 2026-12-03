@@ -42,8 +42,7 @@ _READ_SIZE = 4096
 # Every read lands in its own zone of a file, so neither a repeated block nor
 # the OS's read-ahead around an earlier read can be served from the page
 # cache (Windows offers no cheap way to bypass the cache from Python).
-_ZONE = 256 * 1024
-_MIN_READ_FILE = 2 * _ZONE
+_ZONE = 256 * 1024   # files smaller than two zones aren't read
 _MIN_ZONES = 24
 _PHASE_MS = 80
 _CONCURRENCY = 8
@@ -180,7 +179,7 @@ def _run_probe(
     if not stat_latencies:
         return None
 
-    readable = sorted((p for p, s in sizes.items() if s >= _MIN_READ_FILE),
+    readable = sorted((p for p, s in sizes.items() if s >= 2 * _ZONE),
                       key=lambda p: sizes[p], reverse=True)[:_READ_FILES]
     blocks = _plan_blocks(readable, sizes, rng)
     if len(blocks) < _MIN_ZONES:
@@ -225,8 +224,15 @@ def _run_probe(
     # Fresh blocks from several threads at once, all starting together
     counts = [0] * _CONCURRENCY
     finished = [0.0] * _CONCURRENCY
-    barrier = threading.Barrier(_CONCURRENCY + 1)
-    shared = {'end': 0.0}
+    shared = {'start': 0.0, 'end': 0.0}
+
+    def _start_phase() -> None:
+        # Runs once every thread has arrived, before any is released, so no
+        # worker can check the end time before it's set
+        shared['start'] = clock()
+        shared['end'] = min(shared['start'] + phase, deadline)
+
+    barrier = threading.Barrier(_CONCURRENCY + 1, action=_start_phase)
 
     def _worker(i: int) -> None:
         try:
@@ -253,8 +259,7 @@ def _run_probe(
         barrier.wait(max(0.01, deadline - clock()))
     except threading.BrokenBarrierError:
         return None
-    t_start = clock()
-    shared['end'] = min(t_start + phase, deadline)
+    t_start = shared['start']
     for t in threads:
         t.join(max(0.0, shared['end'] - clock()) + 0.05)
     if sum(counts) < _MIN_PHASE_READS:
